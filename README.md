@@ -160,7 +160,26 @@ Instead, BusyLight uses the Windows Privacy API (CapabilityAccessManager), which
 
 It covers both kinds of apps Windows records there: Store apps (such as the new Teams, `MSTeams_8wekyb3d8bbwe`) and desktop apps (browsers running Teams Web, classic Teams, etc.), which Windows groups under the `NonPackaged` key.
 
+#### Debugging microphone detection
+If the light does not turn red, first find out whether Windows is recording the microphone use or whether the client is not picking it up. Do this while the microphone is in use (a call, or a microphone test web page in the browser), signed in as the user who uses the BusyLight, from a normal PowerShell (not "Run as administrator").
 
+1. **Taskbar icon.** When an app uses the microphone, Windows shows a microphone icon next to the clock; hovering over it tells you which app. No icon means Windows is not recording the use, so the client has nothing to read.
+
+2. **Quick check (paste as is).** Lists every app Windows records for the current user; `True` means it is using the microphone right now:
+   ```powershell
+   $k='HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'; Get-ChildItem $k, "$k\NonPackaged" | Where-Object PSChildName -ne 'NonPackaged' | ForEach-Object { $p = Get-ItemProperty $_.PSPath; '{0}  {1}' -f ($p.LastUsedTimeStart -gt $p.LastUsedTimeStop), $_.PSChildName }
+   ```
+
+3. **Full diagnostic.** `client-scripts/windows/debug-mic.ps1` shows the same data as a table (with start/stop times), the microphone privacy switches, the `HKLM` copy, the scheduled task and its user, the running client process and its user, and the last lines of the log:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\debug-mic.ps1
+   powershell -ExecutionPolicy Bypass -File .\debug-mic.ps1 -Watch   # refreshes every 2 s
+   ```
+
+How to read it:
+- **The app shows `True` but the light does not change:** the problem is in the client. Check that the task and process user match `whoami` (see [Fix Error](#fix-error)) and look at the log; `could not reach` means this computer cannot reach the API.
+- **No app shows `True` (not even the browser on a microphone test page):** Windows is not recording the microphone use for this user, so the client cannot detect it. Check that the microphone access switches are `Allow` and whether the app only appears in the `HKLM` table.
+- **Teams does not appear at all:** it may be Teams on the web; then the browser (`chrome.exe`, `msedge.exe`) shows up instead.
 
 #### macOS Installation
 There is no installation script at the moment. But you can automate it yourself with LaunchAgents or Automator.
