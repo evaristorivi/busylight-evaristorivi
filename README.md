@@ -252,7 +252,6 @@ Each client has only been tested in the environment listed below. Other setups h
   - It reads the English text shown by Control Center ("Microphone ... in use"), so with macOS in another language the microphone is not detected.
   - Other macOS versions have not been tested.
 - **macOS LEGACY**: tested on El Capitan (Intel Mac).
-  - It relies on the AppleHDA audio driver, which does not exist on Apple Silicon Macs or Intel Macs with a T2 chip.
 - **GNU/Linux, macOS and the shutdown script**: if the API cannot be reached (for example while the Raspberry Pi restarts), the client stops and must be started again. They do not write a log file (only the Windows client does).
    
 ###  [Shutdown Script - Optional]
