@@ -146,6 +146,7 @@ Get-Content C:\busylight\busylight.log -Tail 20 -Wait
 Example:
 ```
 2026-12-10 16:20:01 INFO    BusyLight client started (PID 1234, user Youruser, pythonw.exe) - API http://192.168.1.129:5000/API/signal, shared mode, right half
+2026-12-10 16:20:01 INFO    Microphone checks: registry + audio sessions (fallback)
 2026-12-10 16:20:01 INFO    Microphone not in use
 2026-12-10 16:20:01 INFO    API green -> HTTP 200 {'status': 'success', 'message': 'LEDs right set to green with 20% intensity'}
 2026-12-10 16:21:15 INFO    Microphone in use by: MSTeams_8wekyb3d8bbwe
@@ -154,11 +155,19 @@ Example:
 
 ### Identifying Applications That Trigger BusyLight (Updated Method)
 
-BusyLight no longer relies on low-level audio session detection (Pycaw), because modern Windows 11 apps (Teams, Chrome, WebView2, etc.) do not reliably expose microphone usage through WASAPI sessions.
+BusyLight uses two sources to know whether any application is using the microphone.
 
-Instead, BusyLight uses the Windows Privacy API (CapabilityAccessManager), which tracks real microphone usage at the system level.
+**1. Windows Privacy API (CapabilityAccessManager), the main one.** Windows records in the registry which apps use the microphone and when. It covers both kinds of apps Windows records there: Store apps (such as the new Teams, `MSTeams_8wekyb3d8bbwe`) and desktop apps (browsers running Teams Web, classic Teams, etc.), which Windows groups under the `NonPackaged` key.
 
-It covers both kinds of apps Windows records there: Store apps (such as the new Teams, `MSTeams_8wekyb3d8bbwe`) and desktop apps (browsers running Teams Web, classic Teams, etc.), which Windows groups under the `NonPackaged` key.
+**2. Audio engine capture sessions (Pycaw), the fallback.** On some computers Windows tracks the microphone use (the taskbar icon appears and the app is listed in *Recent activity*) but stops updating those registry keys. When the registry shows no app, the client asks the audio engine which processes have a microphone open (an active capture session on any active input device). The log shows which source detected it: `Microphone in use by: chrome.exe (audio session)` comes from this fallback. It needs `pycaw` (in `requirements.txt`); without it the client works with the registry alone and says so in the log at startup.
+
+Earlier versions used Pycaw on the **playback** (speaker) sessions, which missed Teams; the fallback looks at the **capture** (microphone) sessions instead.
+
+If a program keeps the microphone open all the time (noise suppression or voice changer services, voice assistants...) and the light stays red, add its process name, as shown in the log, to `IGNORED_CAPTURE_PROCESSES` in `mic-in-use-windows.py`:
+```python
+IGNORED_CAPTURE_PROCESSES = {"Voicemod.exe"}
+```
+This only affects the fallback check; an app the registry reports as in use still turns the light red.
 
 #### Debugging microphone detection
 If the light does not turn red, first find out whether Windows is recording the microphone use or whether the client is not picking it up. Do this while the microphone is in use (a call, or a microphone test web page in the browser), signed in as the user who uses the BusyLight, from a normal PowerShell (not "Run as administrator").
@@ -192,7 +201,7 @@ If the light does not turn red, first find out whether Windows is recording the 
 How to read it:
 - **The app shows `True` but the light does not change:** the problem is in the client. Check that the task and process user match `whoami` (see [Fix Error](#fix-error)) and look at the log; `could not reach` means this computer cannot reach the API.
 - **No app shows `True` (not even the browser on a microphone test page):** Windows is not writing the microphone use to the registry for this user, so the client cannot detect it. Check that the microphone access switches are `Allow` and whether the app only appears in the `HKLM` table.
-- **No app shows `True`, but the taskbar icon appears and the app is listed in Settings > Privacy & security > Microphone > Recent activity:** Windows tracks the use but does not update the registry keys the client reads (seen on a Windows 11 24H2 laptop, build 26100, whose registry entries stopped updating). Run step 4: if the app shows as `ACTIVE` there, the audio engine sees it even though the registry does not.
+- **No app shows `True`, but the taskbar icon appears and the app is listed in Settings > Privacy & security > Microphone > Recent activity:** Windows tracks the use but does not update the registry keys the client reads (seen on a Windows 11 24H2 laptop, build 26100, whose registry entries stopped updating). Run step 4: if the app shows as `ACTIVE` there, the client's fallback check detects it too. If the light still does not change, check that the log says `registry + audio sessions (fallback)` at startup; if it says `registry only`, run `install.ps1` again so it installs `pycaw`.
 - **Teams does not appear at all:** it may be Teams on the web; then the browser (`chrome.exe`, `msedge.exe`) shows up instead.
 
 #### macOS Installation

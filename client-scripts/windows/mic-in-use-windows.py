@@ -6,11 +6,13 @@
 # Web: https://www.evaristorivieccio.es/
 # ---------------------------------------------------------------------------------------
 # Description:
-# This Python script is a Windows client designed to control the BusyLight system by 
-# monitoring the status of audio sessions in real-time. The script uses the Pycaw library 
-# to detect whether the microphone is in use by common communication applications 
-# such as Microsoft Teams, Zoom, Skype, or Slack. 
-# 
+# This Python script is a Windows client designed to control the BusyLight system by
+# detecting in real time whether any application (Teams, Zoom, a browser, ...) is using
+# the microphone. It uses two sources:
+# - The Windows microphone privacy registry (CapabilityAccessManager), the main one.
+# - As a fallback, the audio engine's capture sessions (via pycaw), for computers where
+#   Windows tracks the microphone use but does not update those registry keys.
+#
 # When the microphone is in use, it sends a signal to the BusyLight API to turn the LED 
 # strip red. When the microphone is not in use, it sends a signal to change the color to green.
 #
@@ -39,7 +41,17 @@ import time
 import winreg
 from logging.handlers import RotatingFileHandler
 
+import psutil
 import requests
+
+# pycaw is only needed for the fallback check: without it the client keeps working with
+# the registry check alone (and says so in the log)
+try:
+    from comtypes import CLSCTX_ALL
+    from pycaw.pycaw import AudioUtilities, IAudioSessionControl2, IAudioSessionManager2
+    PYCAW_IMPORT_ERROR = None
+except ImportError as e:
+    PYCAW_IMPORT_ERROR = e
 
 # -----------------------------
 # CONFIGURATION
@@ -51,6 +63,12 @@ USE_SHARED_MODE = True
 SHARED_SIDE = "right"
 
 MICROPHONE_REG_BASE = r"Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone"
+
+# Fallback check: processes whose active microphone capture session must NOT turn the light
+# red (e.g. audio enhancement or voice changer services that keep the microphone open all
+# the time). Use the exact name shown in the log or by debug-capture-sessions.py, e.g.
+# {"Voicemod.exe"}. Case-insensitive.
+IGNORED_CAPTURE_PROCESSES = set()
 
 # Log file: busylight.log next to this script (C:\busylight when installed), rotated at
 # LOG_MAX_BYTES keeping LOG_BACKUP_COUNT old files (busylight.log.1, .2, ...).
@@ -181,28 +199,72 @@ def _find_app_using_microphone(path):
     return None
 
 
-_last_check_error = None
+E_CAPTURE = 1               # EDataFlow eCapture: input devices (microphones)
+DEVICE_STATE_ACTIVE = 1
+AUDIO_SESSION_STATE_ACTIVE = 1
+_IGNORED_CAPTURE = {name.lower() for name in IGNORED_CAPTURE_PROCESSES}
+
+
+def _find_app_capturing_audio():
+    """
+    Returns the process name of the first active capture session on any active microphone,
+    or None. This asks the audio engine directly, so it works where Windows does not update
+    the privacy registry (seen on a Windows 11 24H2 laptop).
+    """
+    enumerator = AudioUtilities.GetDeviceEnumerator()
+    devices = enumerator.EnumAudioEndpoints(E_CAPTURE, DEVICE_STATE_ACTIVE)
+    for i in range(devices.GetCount()):
+        manager = devices.Item(i).Activate(IAudioSessionManager2._iid_, CLSCTX_ALL, None)
+        sessions = manager.QueryInterface(IAudioSessionManager2).GetSessionEnumerator()
+        for j in range(sessions.GetCount()):
+            control = sessions.GetSession(j).QueryInterface(IAudioSessionControl2)
+            if control.GetState() != AUDIO_SESSION_STATE_ACTIVE:
+                continue
+            pid = control.GetProcessId()
+            if pid == 0:
+                continue  # system sounds session, not an app
+            try:
+                name = psutil.Process(pid).name()
+            except psutil.Error:
+                name = f"PID {pid}"
+            if name.lower() not in _IGNORED_CAPTURE:
+                return name
+    return None
+
+
+# Last error logged per check: each check runs every 2 s, so each distinct error is
+# logged once, not on every loop
+_last_check_error = {}
+
+
+def _run_check(label, check):
+    """Runs one microphone check; returns its result, or None if it failed."""
+    try:
+        result = check()
+    except Exception as e:
+        if _last_check_error.get(label) != str(e):
+            log.error("Microphone check error (%s): %s", label, e)
+            _last_check_error[label] = str(e)
+        return None
+    if _last_check_error.pop(label, None) is not None:
+        log.info("Microphone check working again (%s)", label)
+    return result
 
 
 def any_app_using_microphone():
     """
     Returns (True, app_name) if any application is currently using the microphone.
-    Uses Windows CapabilityAccessManager registry (reliable for Teams/WebView2 apps),
-    covering both Store apps and desktop (NonPackaged) apps.
+    First the Windows privacy registry (CapabilityAccessManager), covering Store apps and
+    desktop (NonPackaged) apps; if it shows nothing, the audio engine's capture sessions.
     """
-    global _last_check_error
-    try:
-        app = _find_app_using_microphone(MICROPHONE_REG_BASE)
-        if _last_check_error is not None:
-            log.info("Microphone check working again")
-            _last_check_error = None
+    app = _run_check("registry", lambda: _find_app_using_microphone(MICROPHONE_REG_BASE))
+    if app:
+        return True, app
+
+    if PYCAW_IMPORT_ERROR is None:
+        app = _run_check("audio sessions", _find_app_capturing_audio)
         if app:
-            return True, app
-    except Exception as e:
-        # The check runs every 2 s: log each distinct error once, not on every loop
-        if str(e) != _last_check_error:
-            log.error("Microphone check error: %s", e)
-            _last_check_error = str(e)
+            return True, f"{app} (audio session)"
 
     return False, None
 
@@ -227,6 +289,13 @@ def main():
         base_url, f"shared mode, {SHARED_SIDE} half" if USE_SHARED_MODE else "full mode",
     )
     log.info("Log file: %s", log_path or "none (no writable folder)")
+    if PYCAW_IMPORT_ERROR is None:
+        log.info("Microphone checks: registry + audio sessions (fallback)")
+    else:
+        log.warning(
+            "Microphone checks: registry only (audio sessions fallback disabled: %s; "
+            "run pip install -r requirements.txt)", PYCAW_IMPORT_ERROR,
+        )
 
     try:
         # Initial state
