@@ -176,9 +176,23 @@ If the light does not turn red, first find out whether Windows is recording the 
    powershell -ExecutionPolicy Bypass -File .\debug-mic.ps1 -Watch   # refreshes every 2 s
    ```
 
+4. **Audio engine check.** `client-scripts/windows/debug-capture-sessions.py` does not use the registry: it asks the Windows audio engine which processes have a microphone open, on every active input device. `ACTIVE` means that process is capturing right now:
+   ```powershell
+   pip install pycaw
+   python debug-capture-sessions.py
+   python debug-capture-sessions.py --watch   # refreshes every 2 s
+   ```
+   Example while Chrome uses the microphone:
+   ```
+   Micro: Microphone Array (Intel Smart Sound Technology for Digital Microphones)
+      Inactive PID 0      System
+      ACTIVE   PID 73976  chrome.exe
+   ```
+
 How to read it:
 - **The app shows `True` but the light does not change:** the problem is in the client. Check that the task and process user match `whoami` (see [Fix Error](#fix-error)) and look at the log; `could not reach` means this computer cannot reach the API.
-- **No app shows `True` (not even the browser on a microphone test page):** Windows is not recording the microphone use for this user, so the client cannot detect it. Check that the microphone access switches are `Allow` and whether the app only appears in the `HKLM` table.
+- **No app shows `True` (not even the browser on a microphone test page):** Windows is not writing the microphone use to the registry for this user, so the client cannot detect it. Check that the microphone access switches are `Allow` and whether the app only appears in the `HKLM` table.
+- **No app shows `True`, but the taskbar icon appears and the app is listed in Settings > Privacy & security > Microphone > Recent activity:** Windows tracks the use but does not update the registry keys the client reads (seen on a Windows 11 24H2 laptop, build 26100, whose registry entries stopped updating). Run step 4: if the app shows as `ACTIVE` there, the audio engine sees it even though the registry does not.
 - **Teams does not appear at all:** it may be Teams on the web; then the browser (`chrome.exe`, `msedge.exe`) shows up instead.
 
 #### macOS Installation
