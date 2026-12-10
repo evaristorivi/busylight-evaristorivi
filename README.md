@@ -106,32 +106,50 @@ SHARED_SIDE = "right"  # Options: "left" or "right", only used if USE_SHARED_MOD
    #Download the repository or clone it
    git clone https://github.com/evaristorivi/busylight-evaristorivi #If you don't have git, download the zip.
    cd busylight-evaristorivi\client-scripts\windows\
-2. **Run Installation Script - Ensure to run PowerShell as Administrator.**
+   ```
+2. **Run Installation Script** from a normal PowerShell, **signed in as the user who will use the BusyLight** (no administrator needed).
    ```
    powershell -ExecutionPolicy Bypass -File .\install.ps1
-This script installs all necessary dependencies and sets up a scheduled task to automate the script execution.
+   ```
+This script copies the client to `C:\busylight` (the repository files are left in place), installs the dependencies and sets up a scheduled task that runs the client with `pythonw.exe` (no console window) at logon, with standard user privileges.
+
+##### When administrator rights are needed
+A fresh install does not need them. Run PowerShell as Administrator only if:
+- **You are upgrading from an older install.** Older versions created the scheduled task with administrator rights (`-RunLevel Highest`), and only an administrator can remove it. The script stops with an explicit error if it cannot replace the task.
+- **Python is installed for all users** (under `C:\Program Files`), so `pip install` needs administrator rights.
 
 #### Fix Error
-If you are a normal user and you need to elevate privileges with an admin user, surely the scheduled task will not work well. You should know which is your user with whoami in powershell and then edit this part in install.ps1:
+The scheduled task is created for the user running the script (`$env:USERDOMAIN\$env:USERNAME`). If you are a normal user and you elevate PowerShell with a different admin account, the task is created for that admin account and will not detect your microphone. You should know which is your user with whoami in powershell and then edit this line in install.ps1:
 
 example:
 
 Original
 ```
-$principal = New-ScheduledTaskPrincipal `
-    -UserId "$($env:USERNAME)" `
-    -LogonType Interactive `
-    -RunLevel Highest
+$taskUser = "$($env:USERDOMAIN)\$($env:USERNAME)"
 ```
 whoami output:
 - AzureAD\Youruser
 
 Change to
 ```
-$principal = New-ScheduledTaskPrincipal `
-    -UserId "AzureAD\Youruser" `
-    -LogonType Interactive `
-    -RunLevel Highest
+$taskUser = "AzureAD\Youruser"
+```
+
+#### Logs
+The client runs without a console window (`pythonw.exe`), so everything it does is written with timestamps to `C:\busylight\busylight.log`: startup, every microphone change (and which app caused it), each API call with its response, and errors (API unreachable, outside operating hours, crashes). The file rotates at 1 MB, keeping 3 old copies (`busylight.log.1`, ...).
+
+To follow it live:
+```
+Get-Content C:\busylight\busylight.log -Tail 20 -Wait
+```
+
+Example:
+```
+2026-12-10 16:20:01 INFO    BusyLight client started (PID 1234, user Youruser, pythonw.exe) - API http://192.168.1.129:5000/API/signal, shared mode, right half
+2026-12-10 16:20:01 INFO    Microphone not in use
+2026-12-10 16:20:01 INFO    API green -> HTTP 200 {'status': 'success', 'message': 'LEDs right set to green with 20% intensity'}
+2026-12-10 16:21:15 INFO    Microphone in use by: MSTeams_8wekyb3d8bbwe
+2026-12-10 16:21:15 INFO    API red -> HTTP 200 {'status': 'success', 'message': 'LEDs right set to red with 20% intensity'}
 ```
 
 ### Identifying Applications That Trigger BusyLight (Updated Method)
@@ -139,6 +157,8 @@ $principal = New-ScheduledTaskPrincipal `
 BusyLight no longer relies on low-level audio session detection (Pycaw), because modern Windows 11 apps (Teams, Chrome, WebView2, etc.) do not reliably expose microphone usage through WASAPI sessions.
 
 Instead, BusyLight uses the Windows Privacy API (CapabilityAccessManager), which tracks real microphone usage at the system level.
+
+It covers both kinds of apps Windows records there: Store apps (such as the new Teams, `MSTeams_8wekyb3d8bbwe`) and desktop apps (browsers running Teams Web, classic Teams, etc.), which Windows groups under the `NonPackaged` key.
 
 
 

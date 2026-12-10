@@ -1,0 +1,3 @@
+# BusyLight client log (created next to the script when it runs from the repository)
+busylight.log*
+__pycache__/
