@@ -177,6 +177,7 @@ There is no installation script at the moment. But you can automate it yourself 
    python3 mic-in-use_macOS-News.py
    # or
    python3 mic-in-use-macOS-Legacy.py
+   ```
 
 busylight-evaristorivi/client-scripts/macOS/NEWS is for current macOS as sonoma.
 
@@ -237,6 +238,22 @@ You can also do it with .plist from LaunchDaemons or LaunchAgent but as it worke
    venv/bin/pip install --upgrade pip
    venv/bin/pip install -r requirements.txt
    venv/bin/python3 mic-in-use-gnu-linux.py
+   ```
+
+### Tested Environments and Known Limitations
+Each client has only been tested in the environment listed below. Other setups have not been tested and may not work. If you need support for one of them, please [open an issue](https://github.com/evaristorivi/busylight-evaristorivi/issues) and it can be looked into.
+
+- **Windows**: tested on Windows 11, with Store apps (new Teams) and desktop apps (Chrome, Zoom, etc.).
+- **GNU/Linux**: detection relies on `pactl` (PulseAudio, or PipeWire with `pipewire-pulse`).
+  - ALSA-only systems (no `pactl`) are not supported: the client stops at startup, and the ALSA check would report the microphone as always in use.
+  - Run it as the desktop user, not as root or as a system service: `pactl` only sees the audio of the user running it.
+  - Any app capturing audio counts as microphone in use (volume meters, EasyEffects, screen recorders recording audio, etc.).
+- **macOS NEWS**: tested on macOS Sonoma with the system language in English.
+  - It reads the English text shown by Control Center ("Microphone ... in use"), so with macOS in another language the microphone is not detected.
+  - Other macOS versions have not been tested.
+- **macOS LEGACY**: tested on El Capitan (Intel Mac).
+  - It relies on the AppleHDA audio driver, which does not exist on Apple Silicon Macs or Intel Macs with a T2 chip.
+- **GNU/Linux, macOS and the shutdown script**: if the API cannot be reached (for example while the Raspberry Pi restarts), the client stops and must be started again. They do not write a log file (only the Windows client does).
    
 ###  [Shutdown Script - Optional]
 The leds-off_Windows_and_macOS.py script is intended to turn off the LED lights when the system is shut down. It can be configured to run automatically when the user logs off.
